@@ -15,32 +15,27 @@ class CLISessionManager:
         self.db = db
         self._session_cache: Dict[str, Dict[CLIType, str]] = {}
     
+    def _populate_cache_from_project(self, project_id: str, project: Project) -> None:
+        """Populate cache with all session IDs from a project"""
+        if project_id not in self._session_cache:
+            self._session_cache[project_id] = {}
+        self._session_cache[project_id][CLIType.CLAUDE] = project.active_claude_session_id
+        self._session_cache[project_id][CLIType.CURSOR] = project.active_cursor_session_id
+    
     def get_session_id(self, project_id: str, cli_type: CLIType) -> Optional[str]:
         """Get existing session ID for a project and CLI type"""
-        # Check cache first
-        if project_id in self._session_cache:
-            cached_session = self._session_cache[project_id].get(cli_type)
-            if cached_session:
-                return cached_session
+        # Check cache first - return immediately if found
+        if project_id in self._session_cache and cli_type in self._session_cache[project_id]:
+            return self._session_cache[project_id][cli_type]
         
-        # Get from database
+        # Cache miss - get from database
         project = self.db.get(Project, project_id)
         if not project:
             return None
         
-        session_mapping = {
-            CLIType.CLAUDE: project.active_claude_session_id,
-            CLIType.CURSOR: project.active_cursor_session_id
-        }
+        self._populate_cache_from_project(project_id, project)
         
-        session_id = session_mapping.get(cli_type)
-        
-        # Update cache
-        if project_id not in self._session_cache:
-            self._session_cache[project_id] = {}
-        self._session_cache[project_id][cli_type] = session_id
-        
-        return session_id
+        return self._session_cache[project_id][cli_type]
     
     def set_session_id(self, project_id: str, cli_type: CLIType, session_id: str) -> bool:
         """Set session ID for a project and CLI type"""
@@ -75,13 +70,24 @@ class CLISessionManager:
     
     def get_all_sessions(self, project_id: str) -> Dict[str, Optional[str]]:
         """Get all CLI session IDs for a project"""
+        if project_id in self._session_cache:
+            cache_entry = self._session_cache[project_id]
+            if CLIType.CLAUDE in cache_entry and CLIType.CURSOR in cache_entry:
+                return {
+                    "claude": cache_entry[CLIType.CLAUDE],
+                    "cursor": cache_entry[CLIType.CURSOR]
+                }
+        
+        # Cache miss - get from database
         project = self.db.get(Project, project_id)
         if not project:
             return {}
         
+        self._populate_cache_from_project(project_id, project)
+        
         return {
-            "claude": project.active_claude_session_id,
-            "cursor": project.active_cursor_session_id
+            "claude": self._session_cache[project_id][CLIType.CLAUDE],
+            "cursor": self._session_cache[project_id][CLIType.CURSOR]
         }
     
     def clear_session_id(self, project_id: str, cli_type: CLIType) -> bool:
